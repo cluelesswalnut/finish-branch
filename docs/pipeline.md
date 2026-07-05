@@ -1,0 +1,51 @@
+# Pipeline reference
+
+The full behavior lives in [`../SKILL.md`](../SKILL.md); this is a per-step reference you
+can skim. The pipeline is a fixed sequence:
+
+```
+intent → sync-check → review → test → document → lint → push → pr → (stop)
+```
+
+It runs **in place on your current branch** (or an optional worktree) and pushes to your
+**real remote** — no gate repo, no proxy remote, no daemon. It stops the moment the PR is
+open: no CI polling, no merge wait.
+
+## Findings and how they're handled
+
+Every check produces zero or more findings, each classified as:
+
+| Class | Meaning | Action |
+|---|---|---|
+| **safe fix** | mechanical, low-risk, doesn't change intended behavior | fixed automatically, step re-runs |
+| **ask-user** | challenges your intent or changes product behavior | paused and escalated to you verbatim |
+| **no-op** | informational | noted, no action |
+
+Fix commits use the message format `finish-branch(<step>): <summary>` (e.g.
+`finish-branch(lint): remove unused import`). A step that can't resolve a real problem
+within a few attempts is recorded `failed` and stops the pipeline.
+
+## Steps
+
+| # | Step | What it does | Can it pause? |
+|---|---|---|---|
+| 0 | **Preflight** | Verify committed + on a feature branch; load config; set up worktree if requested; load/resume state. | on precondition failure |
+| 1 | **Intent** | Resolve what you set out to do: explicit arg → this session → propose-from-evidence → ask. | if it must ask |
+| 2 | **Sync-check** | Fetch the target; if the branch is behind, **warn and pause** for your decision. Never auto-rebases. | when behind |
+| 3 | **Review** | `/code-review` (default `high`) over `base..HEAD`; triage findings. | on ask-user findings |
+| 4 | **Test** | Run `commands.test`; gather evidence with `/verify` for behavior/UI changes. | on ask-user findings |
+| 5 | **Document** | Update docs/doc-comments the change implies; report unresolved gaps. | on unresolved gaps |
+| 6 | **Lint** | Run `commands.lint` (or detect); apply safe fixes; run `commands.format`. | on ask-user findings |
+| 7 | **Push** | Push to the real remote with a data-loss guard (refuse to clobber un-incorporated remote commits; `--force-with-lease` only for known rewrites). | never (fails closed) |
+| 8 | **PR** | Create/update the PR with a generated body, print the URL, **stop**. Skipped on default branch, "stop at push", or no provider CLI. | never |
+
+## What's different from upstream no-mistakes
+
+Dropped on purpose:
+
+- **No automatic rebase** — replaced by the warn-and-pause sync-check.
+- **No CI polling / merge wait** — the run ends when the PR is open.
+- **No gate repo, proxy remote, `post-receive` hook, daemon, SQLite, IPC, or TUI** — it's
+  a pure skill driven by the agent, with a JSON state file for resume.
+- **No cross-agent transcript mining** — intent comes from the argument, this session,
+  evidence, or by asking you.

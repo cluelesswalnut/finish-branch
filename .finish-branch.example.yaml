@@ -1,0 +1,26 @@
+# finish-branch per-repo config. Copy to <repo>/.finish-branch.yaml and edit.
+# Every field is optional; delete what you don't need. There is no global config.
+
+# Exact commands each step runs. If omitted, finish-branch auto-detects a linter/
+# formatter and uses /verify for test evidence. Setting these makes runs deterministic.
+commands:
+  test: "go test -race ./..."   # baseline test command; non-zero exit = failing finding
+  lint: "make lint"             # baseline lint command; non-zero exit = finding
+  format: "gofmt -w ."          # formatter run during the push step and staged
+
+# The real remote the validated branch is pushed to (never a gate). Default: origin.
+remote: origin
+
+# The branch the change targets, used for the sync-check and the review base.
+# Default: the repository's detected default branch (origin/HEAD).
+target_branch: main
+
+# Glob paths excluded from the review and document steps (generated code, vendored
+# deps, large fixtures, etc.).
+ignore_patterns:
+  - "**/*.generated.*"
+  - "vendor/**"
+
+# Effort passed to the built-in /code-review skill: low | medium | high | max.
+# Default: high.
+review_effort: high
