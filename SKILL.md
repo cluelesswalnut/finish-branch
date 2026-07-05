@@ -16,11 +16,14 @@ Every run records its progress to a small JSON **state file**, so a run that is
 interrupted — a crash, a closed session, a transient error — **resumes where it left
 off** instead of starting over.
 
-You (the agent) drive the whole thing with ordinary `git`/`gh` commands and your
-own file tools. Two of the steps delegate to Claude Code's built-in skills:
-**`/code-review`** for review and **`/verify`** for test evidence. If those built-ins
-are not available (e.g. you are not running inside Claude Code), fall back to doing
-that step inline — see [If a built-in skill is missing](#if-a-built-in-skill-is-missing).
+You act as the **orchestrator**: you own the state file, resume, intent, and every
+decision that needs the user, but you **do not do a check's work inline** — each
+repository-work step runs in its **own dedicated subagent** (see
+[Execution model](#execution-model--one-subagent-per-step)). Inside those subagents the
+built-in skills **`/code-review`** (review) and **`/verify`** (test evidence) do the heavy
+lifting; if they aren't available (e.g. not running inside Claude Code), the subagent falls
+back to doing that step inline — see
+[If a built-in skill is missing](#if-a-built-in-skill-is-missing).
 
 ## The pipeline
 
@@ -31,6 +34,49 @@ intent → sync-check → review → test → document → lint → push → pr 
 Deliberately smaller than a full gate: there is **no automatic rebase** (sync-check
 warns and pauses instead), **no CI polling**, and **no wait for the PR to merge**.
 The run finishes the moment the PR is open.
+
+## Execution model — one subagent per step
+
+Every repository-work step — **review, test, document, lint, push, and pr** — runs in its
+**own dedicated subagent**, spawned with the Task/Agent tool. This is required, not
+optional: it gives each step full, isolated attention on that one job — the same isolation
+the standalone no-mistakes tool gets by running each step as a separate agent process, and
+it keeps one step's context from bleeding into the next. You never perform a delegated
+step's work inline; you dispatch it, wait, and act on what it returns.
+
+The three non-delegated steps — **preflight, intent, and sync-check** — stay with you, the
+orchestrator, because they depend on this conversation (intent), on run state and
+preconditions (preflight), or on pausing to ask the user (sync-check) — none of which a
+cold subagent can do.
+
+**Dispatching a step subagent:**
+
+- Use the Task/Agent tool with a **general-purpose** subagent (full tools: git, file edit,
+  shell, and the Skill tool so it can call `/code-review` / `/verify`). Run it
+  **synchronously** — you need its result before the next step, so do not background it.
+- It starts **cold** with none of this conversation's context, so the brief must be
+  self-contained. Pass: the step name and its rubric (from the step section below), plus
+  the run context — working directory, branch, `base` and `head` SHAs, resolved **intent**,
+  target branch, remote, ignore patterns, the evidence directory, and — on a fix round —
+  the previous findings and the user's decision.
+- Instruct it to do the work in the working directory, apply the safe mechanical fixes it
+  is confident about and commit them (`finish-branch(<step>): <summary>`, **no** AI
+  attribution), and **end its final message with a findings block**:
+
+  ```json
+  { "step": "<name>", "result": "passed | findings | failed",
+    "findings": [ {"severity":"error|warning|info","file":"","line":0,
+                   "action":"safe-fix|ask-user|no-op","description":""} ],
+    "fixed": ["<one-line summaries of fixes it committed>"],
+    "summary": "<one concise sentence>",
+    "artifacts": ["<absolute paths / urls>"], "tested": ["<commands / checks run>"] }
+  ```
+
+**Handling the result (orchestrator):** parse the block, [triage](#finding-triage) the
+findings, **escalate every `ask-user` finding to the user** (a subagent cannot), record the
+step outcome + current HEAD to the state file, then either advance or — for unresolved
+`safe-fix` findings — dispatch **one more fix-round subagent** (a few attempts max) before
+recording `failed`. Anything needing a human decision comes back to you to relay.
 
 ## Two ways to invoke
 
@@ -115,13 +161,15 @@ Because `sha` is compared to HEAD, a fix that adds a commit (advancing HEAD) cor
 invalidates the earlier validation steps, which then re-run against the new code. The
 `push` and `pr` steps always run against the current HEAD.
 
-## Finding triage (applies to review, test, document, lint)
+## Finding triage
 
-Each check produces zero or more **findings**. Classify each one and act:
+Each step subagent returns zero or more **findings** in its result block. You (the
+orchestrator) classify each one and act:
 
 - **Safe fix** — mechanical, low-risk, does not change intended behavior (an ignored
-  error return, a missing null check, a lint nit, a stale doc line). **Fix it yourself**,
-  then re-run the step. Commit fixes with `finish-branch(<step>): <summary>`.
+  error return, a missing null check, a lint nit, a stale doc line). The step subagent
+  applies these and commits them (`finish-branch(<step>): <summary>`) during its pass; for
+  any left unresolved, dispatch a fix-round subagent rather than editing the code yourself.
 - **Ask-user** — the finding challenges the user's deliberate intent or changes product
   behavior. **Do not fix, approve, or skip it on your own.** Stop, relay the finding to
   the user verbatim (its file, location, and full description), and ask how to proceed.
@@ -146,7 +194,11 @@ and a rubber stamp.
 
 ## The steps
 
-### 0. Preflight
+Steps 0–2 (preflight, intent, sync-check) are **orchestrator steps** — you run them
+yourself. Steps 3–8 (review, test, document, lint, push, pr) each run in a **dedicated
+subagent** per the [Execution model](#execution-model--one-subagent-per-step).
+
+### 0. Preflight *(orchestrator)*
 
 - Confirm the work is **committed**: `git status --porcelain` should show no staged/
   unstaged changes you care about (untracked build noise is fine). If there are
@@ -160,7 +212,7 @@ and a rubber stamp.
 - If `--worktree` was requested, set up the worktree now — [Worktree mode](#worktree-mode).
 - Load/create the state file and apply the [resume rule](#state-file--how-resume-works).
 
-### 1. Intent (required)
+### 1. Intent (required) *(orchestrator)*
 
 Resolve the user's intent — **what they set out to accomplish**, in their terms, not a
 description of the diff. Use the first source that yields a real answer:
@@ -179,7 +231,7 @@ a good intent lets review tell a deliberate choice from a mistake, so capture nu
 the goal, key decisions, and anything that would look surprising in the diff to a
 reviewer who only sees the code.
 
-### 2. Sync-check (warn + pause — never auto-rebase)
+### 2. Sync-check (warn + pause — never auto-rebase) *(orchestrator)*
 
 Check whether the branch has fallen behind its target:
 
@@ -201,11 +253,14 @@ git rev-list --count HEAD..<remote>/<target_branch>
 
 ### 3. Review
 
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).
+The rubric below is the subagent's brief.*
+
 Determine the review range: `base = git merge-base <remote>/<target_branch> HEAD`, review
 `base..HEAD`. Filter out paths matching `ignore_patterns` from config.
 
-Run **`/code-review`** at the configured effort (`review_effort`, default `high`) over
-that diff, passing the intent as context. Then hold the result to this bar:
+The subagent runs **`/code-review`** at the configured effort (`review_effort`, default
+`high`) over that diff, with the intent as context, and holds the result to this bar:
 
 - **Full pass, root cause.** Focus on risks introduced by the changed code, but inspect
   surrounding code, call sites, shared helpers, tests, and invariants to understand root
@@ -224,16 +279,20 @@ that diff, passing the intent as context. Then hold the result to this bar:
   merge with follow-ups), `high` (must not merge without explicit human approval —
   fundamental, risky, or ambiguous). Surface `high` to the user.
 
-Triage per [Finding triage](#finding-triage-applies-to-review-test-document-lint): apply
-safe fixes and re-review; escalate ask-user findings. Do **not** run tests here — the test
-step owns that. Commit fixes as `finish-branch(review): <summary>`.
+The subagent applies safe fixes and re-reviews, then returns findings; you
+[triage](#finding-triage) them and escalate ask-user findings. Do **not** run tests here —
+the test step owns that. Fix commits use `finish-branch(review): <summary>`.
 
 ### 4. Test
 
-This is the step most likely to be done too shallowly. Do not settle for "the tests
-pass." Your job is to **demonstrate the intent working end-to-end and produce evidence a
-reviewer can see**. `/verify` is a helper for exercising the change, but the rubric below
-is what you must satisfy, whether via `/verify`, existing tests, or manual steps.
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).
+The rubric below is the subagent's brief.*
+
+This is the step most likely to be done too shallowly. The subagent must not settle for
+"the tests pass." Its job is to **demonstrate the intent working end-to-end and produce
+evidence a reviewer can see**. `/verify` is a helper for exercising the change, but the
+rubric below is what it must satisfy, whether via `/verify`, existing tests, or manual
+steps.
 
 **Baseline.** If `commands.test` is set, run it first (via the platform shell). A non-zero
 exit is a failing finding — fix and re-run before continuing.
@@ -279,6 +338,9 @@ green. Commit fixes as `finish-branch(test): <summary>`.
 
 ### 5. Document
 
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).
+The rubric below is the subagent's brief.*
+
 Bring the docs **fully** in sync with the change — don't spot-fix one file and move on.
 
 - Diff `base..HEAD` (excluding `ignore_patterns`) and understand what was added, changed,
@@ -299,6 +361,8 @@ record `skipped`.
 
 ### 6. Lint
 
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).*
+
 - If `commands.lint` is set, run it (via the platform shell). A non-zero exit is a
   finding.
 - If `commands.lint` is empty, detect the repo's linter/formatter, apply safe fixes,
@@ -308,6 +372,10 @@ record `skipped`.
 Commit fixes as `finish-branch(lint): <summary>`.
 
 ### 7. Push
+
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).
+The push-safety logic below is the subagent's brief; if it must refuse, it returns that to
+you to relay.*
 
 Push the validated branch to the **real remote** — no gate. First stage and commit any
 leftover pipeline changes (`finish-branch: apply fixes`).
@@ -327,6 +395,10 @@ Safety (a data-loss guard, ported from upstream in prose):
 Record the pushed SHA.
 
 ### 8. PR (then stop)
+
+*Runs in its own subagent — see [Execution model](#execution-model--one-subagent-per-step).
+Brief it with the intent, the test evidence/artifacts, and the fixes the pipeline made; if
+the issue link is ambiguous, it returns that to you to ask the user.*
 
 Skip this step when the user asked to stop at push, when the branch is the default
 branch, or when no supported provider CLI (`gh` for GitHub, `glab` for GitLab) is
@@ -362,9 +434,10 @@ When the user asks to run in a worktree:
 
 1. `git worktree add --detach <tmp>/finish-branch-<branch-slug> HEAD` under a temp
    directory. Record its path in the state file's `worktree` field.
-2. Run the whole pipeline (review through push) inside that worktree, so the user's
-   working directory is never touched. The state file is keyed by `--git-common-dir`,
-   which the worktree shares with the main repo, so resume works across both.
+2. Dispatch every step subagent with **that worktree as its working directory**, so the
+   user's working directory is never touched. The state file is keyed by
+   `--git-common-dir`, which the worktree shares with the main repo, so resume works
+   across both.
 3. Commits the pipeline makes land on the branch inside the worktree. Before/at push,
    the branch and the worktree HEAD are the same ref, so pushing publishes them.
 4. When the run reaches a terminal outcome, fast-forward the user's checkout of the
@@ -390,15 +463,17 @@ If the file is absent, use the defaults above. There is no global config.
 
 ## If a built-in skill is missing
 
-`/code-review` and `/verify` ship inside Claude Code. If you are running somewhere they
-are not available:
+`/code-review` and `/verify` ship inside Claude Code, and the review/test **subagents**
+call them. If a subagent finds them unavailable (e.g. not running inside Claude Code), it
+falls back within the same subagent:
 
 - **Review** — do the review inline: diff `base..HEAD`, read the changed code, and report
   correctness, security, and reliability findings with the same triage classification.
 - **Test** — run `commands.test` if set; otherwise reason about how to exercise the change
-  and run targeted checks yourself.
+  and run targeted checks, still producing evidence per the test rubric.
 
-The pipeline, state file, and every other step are unchanged.
+The subagent-per-step model, the pipeline, the state file, and every other step are
+unchanged.
 
 ## Reading the outcome
 

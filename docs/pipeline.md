@@ -11,6 +11,18 @@ It runs **in place on your current branch** (or an optional worktree) and pushes
 **real remote** — no gate repo, no proxy remote, no daemon. It stops the moment the PR is
 open: no CI polling, no merge wait.
 
+## Execution model
+
+The main agent is the **orchestrator**: it owns the state file, resume, intent, and every
+user decision. Each repository-work step — **review, test, document, lint, push, pr** —
+runs in its **own dedicated subagent** (spawned synchronously via the Task/Agent tool), so
+every step gets full, isolated attention on one job. This mirrors how the standalone
+no-mistakes tool runs each step as a separate agent process, and it's what keeps the
+checks deep rather than surface-level. Preflight, intent, and sync-check stay with the
+orchestrator because they need conversation context or a human decision a cold subagent
+can't provide. A subagent returns a structured findings block; the orchestrator triages,
+escalates `ask-user` findings, updates state, and dispatches fix-round subagents as needed.
+
 ## Findings and how they're handled
 
 Every check produces zero or more findings, each classified as:

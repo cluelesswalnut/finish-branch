@@ -17,6 +17,9 @@ minus the machinery:
   target), no CI polling, no waiting for the PR to merge.
 - **Pure skill.** No binary to build; the agent drives it and reuses Claude Code's
   built-in `/code-review` and `/verify`.
+- **A subagent per step.** Review, test, document, lint, push, and PR each run in their
+  own dedicated subagent — the same isolation the standalone tool gets from separate
+  agent processes — so the checks stay deep instead of surface-level.
 
 ## Install
 
