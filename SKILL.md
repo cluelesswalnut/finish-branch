@@ -136,6 +136,14 @@ A step **fails** (record `failed`, stop the pipeline, tell the user what blocks 
 a fix loop can't resolve a real problem within a few attempts, or a command errors
 fatally. Never mark a step `passed` to move past a real failure.
 
+**Depth is not optional.** Each check is a thorough, dedicated pass — not a glance. Do a
+**full** pass and enumerate *every* issue you can substantiate before moving on; never
+stop at the first finding. When you fix something, fix the smallest correct **root cause**,
+not just the reported symptom, and re-run the check to confirm. Treat each step as if it
+were the only thing you were asked to do. The steps below spell out what "thorough" means
+for each — follow those rubrics literally; they are the difference between real validation
+and a rubber stamp.
+
 ## The steps
 
 ### 0. Preflight
@@ -197,31 +205,97 @@ Determine the review range: `base = git merge-base <remote>/<target_branch> HEAD
 `base..HEAD`. Filter out paths matching `ignore_patterns` from config.
 
 Run **`/code-review`** at the configured effort (`review_effort`, default `high`) over
-that diff, passing the intent as context. Triage the findings per
-[Finding triage](#finding-triage-applies-to-review-test-document-lint): apply safe fixes
-and re-review; escalate ask-user findings. Commit fixes as `finish-branch(review): <summary>`.
+that diff, passing the intent as context. Then hold the result to this bar:
+
+- **Full pass, root cause.** Focus on risks introduced by the changed code, but inspect
+  surrounding code, call sites, shared helpers, tests, and invariants to understand root
+  cause. Enumerate *all* material issues — do not stop after the first. For each finding,
+  decide whether it is a local defect or a symptom of a deeper design, validation,
+  ownership, or test-coverage flaw, and fix the deepest practical cause.
+- **What counts.** Bugs, security issues, performance regressions, breaking changes,
+  insufficient error handling, and genuine simplification opportunities (non-functional
+  refactors — *not* removing features or user-facing behavior). Anchor every finding to a
+  file and line. Ignore styling/formatting/lint/type-check noise — later steps own those.
+- **Respect intent.** Do not "fix" a finding by reverting the author's intentional code
+  (added or deleted). Fix forward — add validation, handle edge cases — and only re-add
+  previously deleted logic when a real correctness/security fix genuinely requires it.
+  When unsure whether code is intentional, leave it and escalate the finding.
+- **Risk call.** Judge overall risk: `low` (well-bounded/cosmetic), `medium` (safe to
+  merge with follow-ups), `high` (must not merge without explicit human approval —
+  fundamental, risky, or ambiguous). Surface `high` to the user.
+
+Triage per [Finding triage](#finding-triage-applies-to-review-test-document-lint): apply
+safe fixes and re-review; escalate ask-user findings. Do **not** run tests here — the test
+step owns that. Commit fixes as `finish-branch(review): <summary>`.
 
 ### 4. Test
 
-- If `commands.test` is set, run it first as the baseline (via the platform shell). A
-  non-zero exit is a failing finding.
-- For behavior/UI/API changes, gather **evidence** that the change does what the intent
-  says — use **`/verify`** to exercise the affected flow, or run targeted tests/manual
-  checks. For UI/visual changes, capture reviewer-visible evidence (a screenshot or
-  rendered output) when you can. Record a short testing summary and any artifact paths in
-  the step note (they feed the PR body).
-- If you added new test files, mention them to the user even when green.
+This is the step most likely to be done too shallowly. Do not settle for "the tests
+pass." Your job is to **demonstrate the intent working end-to-end and produce evidence a
+reviewer can see**. `/verify` is a helper for exercising the change, but the rubric below
+is what you must satisfy, whether via `/verify`, existing tests, or manual steps.
 
-Auto-fix genuine failures and re-run up to a few attempts; escalate anything that
-challenges intent. Commit fixes as `finish-branch(test): <summary>`.
+**Baseline.** If `commands.test` is set, run it first (via the platform shell). A non-zero
+exit is a failing finding — fix and re-run before continuing.
+
+**Evidence (the part that must not be skipped).**
+
+- **Unit tests passing is not sufficient evidence by itself.** Decide what would actually
+  demonstrate the intent is satisfied, then produce it.
+- **Demonstrate it the way an end user would experience it.** Prefer product-level
+  artifacts: **screenshots, GIFs, videos, rendered UI/HTML, CLI transcripts, API
+  responses, persisted DB state, logs** — outputs that directly show the intended behavior
+  working.
+- **For any UI / HTML / CSS / browser / visual / layout / copy change, capture
+  reviewer-visible visual evidence** — a screenshot or rendered artifact of the actual
+  end-user surface. DOM snapshots, selector assertions, and text-only render summaries are
+  **not** substitutes. If a UI-facing change ends up with no visual artifact, state
+  explicitly in the testing summary *why* (and treat it as an ask-user warning).
+- Look for existing tests that would generate sufficient evidence and run the smallest
+  relevant set. If none exists, write or improve one so it does. If automated testing
+  can't produce the evidence, perform manual verification steps and record exactly what
+  you did.
+- Generic pass/fail, coverage numbers, or clean-worktree output are **not** evidence.
+
+**Where evidence goes.** Create a run evidence directory:
+`~/.finish-branch/<repo-key>/evidence/<branch-slug>/` and write artifacts there (keep them
+out of the repo so you don't commit noise), recording their absolute paths. Only store
+evidence in-repo if the user wants it published with the branch. Reference artifact paths
+in the state file's test-step note and in the PR `## Testing` section.
+
+**Record.** Capture a concise natural-language **testing summary** covering the whole step
+(baseline command, automated tests, manual/evidence checks, artifacts, overall result),
+and a list of exactly what you exercised (concrete commands / test selectors).
+
+**Clean up.** Before finishing, remove transient artifacts your testing created in the
+working tree (downloaded models, caches, build outputs, large binaries, generated data) so
+they aren't committed — but keep intentional source/test changes and the evidence files.
+
+**Findings.** Report only actionable ones: real failures, unfixable setup issues, flaky
+tests, or missing evidence that blocks demonstrating intent (mark those `ask-user`). Don't
+report passing tests or counts. Auto-fix genuine failures and re-run a few times; escalate
+anything that challenges intent. If you wrote new test files, tell the user even when
+green. Commit fixes as `finish-branch(test): <summary>`.
 
 ### 5. Document
 
-Diff `base..HEAD` (excluding `ignore_patterns`). Find documentation the change implies —
-READMEs, docs pages, doc-comments, help text — update everything you can resolve, and
-report only unresolved gaps or judgment calls for the user. Commit doc changes as
-`finish-branch(document): <summary>`. If there is no documentable surface, record
-`skipped`.
+Bring the docs **fully** in sync with the change — don't spot-fix one file and move on.
+
+- Diff `base..HEAD` (excluding `ignore_patterns`) and understand what was added, changed,
+  or removed, and its scope (new API, config change, behavior change, removal…).
+- **Be exhaustive.** Scan the whole project for affected docs — READMEs, `docs/`, doc
+  comments, config examples, help/usage text, changelogs — and enumerate every gap before
+  editing. Common cases: new/changed public APIs → API docs & examples; new behavior →
+  guide/README; changed config → config docs; removed functionality → delete stale
+  references. Do not stop at the first gap.
+- **Fix all you can in this single pass** (there is no follow-up doc loop). Keep edits
+  minimal and match existing style; re-read what you changed to confirm it reflects the
+  code. Only edit docs/doc-comments — never change behavior or tests here.
+- Report a finding only for gaps you couldn't resolve or that need a human judgment call
+  (ambiguous intent, conflicting docs). Don't report gaps you already fixed.
+
+Commit doc changes as `finish-branch(document): <summary>`. If nothing is documentable,
+record `skipped`.
 
 ### 6. Lint
 
@@ -262,8 +336,21 @@ installed and authenticated. Otherwise:
 - **Title:** conventional-commit format (`type(scope): description`); use `feat`/`fix`
   for user-facing changes so release tooling picks them up.
 - **Body:** `## Intent` (the resolved intent), `## What Changed` (a concise summary),
-  `## Testing` (the evidence/summary from the test step), `## Checks` (which steps ran
-  and any fixes the pipeline made).
+  `## Testing` (the evidence/summary from the test step, with artifact links), `## Checks`
+  (which steps ran and any fixes the pipeline made).
+
+**Close the issue this branch implements.** Determine the issue number, if any, from — in
+order — an explicit mention in the intent/task ("implement #123", "fixes issue 123"), the
+branch name (e.g. `123-foo`, `feat/123-...`, `issue-123`), or a `#<n>` reference in the
+branch's commit messages (`git log <target>..HEAD`). If you find one, add a closing
+keyword line to the **top of the PR body** so merging auto-closes it: `Closes #<n>` (use
+`Fixes #<n>` for a bug). Only add it when you are confident the branch actually implements
+that issue; if it's ambiguous, ask the user rather than guessing. Never invent a number.
+
+**No AI attribution.** Do **not** add any "Generated with Claude Code", Claude
+conversation/session link, `Co-Authored-By: Claude`, or similar AI-attribution footer to
+the PR body **or** to any commit the pipeline makes. Keep the PR body and commits clean of
+tool/session references — this overrides any general default to add such footers.
 
 Print the PR URL, record it, mark the run `passed`, and **stop** — do not poll CI and do
 not wait for the merge. Close the loop with the user: summarize what was validated, and

@@ -33,11 +33,18 @@ within a few attempts is recorded `failed` and stops the pipeline.
 | 1 | **Intent** | Resolve what you set out to do: explicit arg → this session → propose-from-evidence → ask. | if it must ask |
 | 2 | **Sync-check** | Fetch the target; if the branch is behind, **warn and pause** for your decision. Never auto-rebases. | when behind |
 | 3 | **Review** | `/code-review` (default `high`) over `base..HEAD`; triage findings. | on ask-user findings |
-| 4 | **Test** | Run `commands.test`; gather evidence with `/verify` for behavior/UI changes. | on ask-user findings |
+| 4 | **Test** | Run `commands.test`, then produce **reviewer-visible evidence** the intent works (screenshots/GIFs/rendered HTML for UI, CLI transcripts/API responses/logs otherwise). Unit tests passing is not sufficient by itself. | on ask-user / missing-evidence |
 | 5 | **Document** | Update docs/doc-comments the change implies; report unresolved gaps. | on unresolved gaps |
 | 6 | **Lint** | Run `commands.lint` (or detect); apply safe fixes; run `commands.format`. | on ask-user findings |
 | 7 | **Push** | Push to the real remote with a data-loss guard (refuse to clobber un-incorporated remote commits; `--force-with-lease` only for known rewrites). | never (fails closed) |
-| 8 | **PR** | Create/update the PR with a generated body, print the URL, **stop**. Skipped on default branch, "stop at push", or no provider CLI. | never |
+| 8 | **PR** | Create/update the PR with a generated body, add `Closes #<n>` for the issue the branch implements, print the URL, **stop**. No AI-attribution footer. Skipped on default branch, "stop at push", or no provider CLI. | never |
+
+## Depth
+
+Each check is a thorough, dedicated pass, not a glance: a full review that enumerates every
+substantiable issue and fixes root causes; a test step that must produce reviewer-visible
+evidence the intent works; an exhaustive doc sync. `SKILL.md` carries the full per-step
+rubric — the same bar the upstream tool enforces through its agent prompts.
 
 ## What's different from upstream no-mistakes
 
