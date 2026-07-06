@@ -25,13 +25,17 @@ ignore_patterns:
 # Default: high.
 review_effort: high
 
-# How testing evidence reaches the PR.
+# How testing evidence reaches the PR. By default NOTHING is committed to the repo.
 evidence:
-  # true  (default): evidence is posted IN the PR. Text evidence (CLI transcripts,
-  #                  logs, API responses) embeds inline; visual artifacts (screenshots,
-  #                  GIFs, videos) are committed to `dir` on the branch and rendered via
-  #                  a raw URL. Note: committed artifacts merge into history.
-  # false:           evidence stays local; the PR only summarizes what was tested.
+  # true (default): post non-committing evidence in the PR body — text evidence
+  #                 (CLI transcripts, logs, API responses) embedded inline, and any
+  #                 already-hosted `url` artifacts. Commits nothing.
+  # false:          the PR only summarizes what was tested.
   in_pr: true
-  # In-repo directory where visual artifacts are published (per-branch subfolder).
+  # Opt-in. Rendering a screenshot/GIF/video inline in a PR needs a hosted URL, and the
+  # only automatic way to get one is to commit the file to the branch. Leave false to
+  # keep visuals out of the repo (they'll be referenced by caption, not embedded). Set
+  # true only if you're fine with those artifacts merging into history.
+  commit_visuals: false
+  # In-repo directory used ONLY when commit_visuals is true (per-branch subfolder).
   dir: .finish-branch/evidence

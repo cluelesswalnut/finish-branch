@@ -49,20 +49,25 @@ within a few attempts is recorded `failed` and stops the pipeline.
 | 5 | **Document** | Update docs/doc-comments the change implies; report unresolved gaps. | on unresolved gaps |
 | 6 | **Lint** | Run `commands.lint` (or detect); apply safe fixes; run `commands.format`. | on ask-user findings |
 | 7 | **Push** | Push to the real remote with a data-loss guard (refuse to clobber un-incorporated remote commits; `--force-with-lease` only for known rewrites). | never (fails closed) |
-| 8 | **PR** | Create/update the PR with a generated body that **embeds the testing evidence** (text inline, images/video via raw URL), add `Closes #<n>` for the issue the branch implements, print the URL, **stop**. No AI-attribution footer. Skipped on default branch, "stop at push", or no provider CLI. | never |
+| 8 | **PR** | Create/update the PR with a generated body that **embeds the testing evidence** (text inline, hosted `url` images embedded; visual files committed only if opted in, else referenced), add `Closes #<n>` for the issue the branch implements, print the URL, **stop**. No AI-attribution footer. Skipped on default branch, "stop at push", or no provider CLI. | never |
 
 ## Testing evidence in the PR
 
-The test step produces evidence in one of three forms, and it is **posted in the PR**, not
-just referenced:
+The test step produces evidence in three forms, and it is posted in the PR **without
+committing anything by default** (the same default the standalone no-mistakes tool uses):
 
 - **`content`** (CLI transcripts, logs, API responses) — embedded inline in collapsible
-  blocks; no hosting needed.
-- **`path`** (screenshots, GIFs, videos) — with `evidence.in_pr: true` (default) the push
-  step commits them to `evidence.dir` on the branch, and the PR embeds images via a raw URL
-  so they render inline. Tradeoff: committed artifacts merge into history; set
-  `evidence.in_pr: false` to keep evidence local.
-- **`url`** (already-hosted previews/videos) — embedded or linked directly.
+  blocks; no hosting, no commit.
+- **`url`** (already-hosted previews/videos/images) — embedded or linked directly; no commit.
+- **`path`** (screenshots, GIFs, videos) — a rendered image needs a hosted URL, which an
+  uncommitted file doesn't have, so by default these are **referenced by caption, not
+  embedded**, and the testing summary describes them. Setting `evidence.commit_visuals:
+  true` opts in to committing them to `evidence.dir` on the branch so they render inline —
+  at the cost of those artifacts merging into history.
+
+Why not just upload the image to GitHub? There is no CLI/API to attach an arbitrary image
+to a PR without hosting it somewhere; committing to the branch is the only automatic route,
+so it's opt-in. Prefer textual evidence, or pass a hosted `url`, to show proof commit-free.
 
 ## Depth
 
