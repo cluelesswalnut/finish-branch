@@ -24,3 +24,14 @@ ignore_patterns:
 # Effort passed to the built-in /code-review skill: low | medium | high | max.
 # Default: high.
 review_effort: high
+
+# How testing evidence reaches the PR.
+evidence:
+  # true  (default): evidence is posted IN the PR. Text evidence (CLI transcripts,
+  #                  logs, API responses) embeds inline; visual artifacts (screenshots,
+  #                  GIFs, videos) are committed to `dir` on the branch and rendered via
+  #                  a raw URL. Note: committed artifacts merge into history.
+  # false:           evidence stays local; the PR only summarizes what was tested.
+  in_pr: true
+  # In-repo directory where visual artifacts are published (per-branch subfolder).
+  dir: .finish-branch/evidence

@@ -49,7 +49,20 @@ within a few attempts is recorded `failed` and stops the pipeline.
 | 5 | **Document** | Update docs/doc-comments the change implies; report unresolved gaps. | on unresolved gaps |
 | 6 | **Lint** | Run `commands.lint` (or detect); apply safe fixes; run `commands.format`. | on ask-user findings |
 | 7 | **Push** | Push to the real remote with a data-loss guard (refuse to clobber un-incorporated remote commits; `--force-with-lease` only for known rewrites). | never (fails closed) |
-| 8 | **PR** | Create/update the PR with a generated body, add `Closes #<n>` for the issue the branch implements, print the URL, **stop**. No AI-attribution footer. Skipped on default branch, "stop at push", or no provider CLI. | never |
+| 8 | **PR** | Create/update the PR with a generated body that **embeds the testing evidence** (text inline, images/video via raw URL), add `Closes #<n>` for the issue the branch implements, print the URL, **stop**. No AI-attribution footer. Skipped on default branch, "stop at push", or no provider CLI. | never |
+
+## Testing evidence in the PR
+
+The test step produces evidence in one of three forms, and it is **posted in the PR**, not
+just referenced:
+
+- **`content`** (CLI transcripts, logs, API responses) — embedded inline in collapsible
+  blocks; no hosting needed.
+- **`path`** (screenshots, GIFs, videos) — with `evidence.in_pr: true` (default) the push
+  step commits them to `evidence.dir` on the branch, and the PR embeds images via a raw URL
+  so they render inline. Tradeoff: committed artifacts merge into history; set
+  `evidence.in_pr: false` to keep evidence local.
+- **`url`** (already-hosted previews/videos) — embedded or linked directly.
 
 ## Depth
 

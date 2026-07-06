@@ -316,11 +316,25 @@ exit is a failing finding — fix and re-run before continuing.
   you did.
 - Generic pass/fail, coverage numbers, or clean-worktree output are **not** evidence.
 
-**Where evidence goes.** Create a run evidence directory:
-`~/.finish-branch/<repo-key>/evidence/<branch-slug>/` and write artifacts there (keep them
-out of the repo so you don't commit noise), recording their absolute paths. Only store
-evidence in-repo if the user wants it published with the branch. Reference artifact paths
-in the state file's test-step note and in the PR `## Testing` section.
+**Where evidence goes, and how it reaches the PR.** Evidence must end up **posted in the
+PR**, not just referenced by a local path a reviewer can't open. Produce each artifact as
+one of three kinds and record them in the state file's test-step note so the push and PR
+steps can publish them:
+
+- **`content`** — short text evidence (CLI transcript, command output, API response, a log
+  excerpt, a small rendered-HTML snippet). Capture the text itself. The PR step embeds it
+  **inline** in a collapsible block — no hosting needed.
+- **`path`** — a file you created (screenshot, GIF, video, PNG, larger log). Write it to
+  the working evidence directory `~/.finish-branch/<repo-key>/evidence/<branch-slug>/` and
+  record its absolute path plus a one-line caption. **Visual `path` artifacts only render
+  in the PR if they are reachable by URL**, so when `evidence.in_pr` is on (default), these
+  get copied into the in-repo evidence dir, committed, and pushed by the push step, then
+  embedded in the PR via a raw URL (see [Push](#7-push) and [PR](#8-pr-then-stop)).
+- **`url`** — evidence already hosted at a public URL (a deploy preview, an uploaded
+  video). Record the URL and a caption; the PR step links or embeds it directly.
+
+Prefer `content` for anything textual (it's always visible with no commit) and `path` for
+visual proof. Keep large files reasonable; note anything too big to embed.
 
 **Record.** Capture a concise natural-language **testing summary** covering the whole step
 (baseline command, automated tests, manual/evidence checks, artifacts, overall result),
@@ -380,6 +394,15 @@ you to relay.*
 Push the validated branch to the **real remote** — no gate. First stage and commit any
 leftover pipeline changes (`finish-branch: apply fixes`).
 
+**Publish visual evidence.** When `evidence.in_pr` is on (default) and the test step
+produced `path` artifacts, copy those files into the in-repo evidence directory
+`<evidence.dir>/<branch-slug>/` (default `.finish-branch/evidence/<branch-slug>/`), stage
+and commit them (`finish-branch(test): add evidence`) so they are pushed **with the
+branch** and become reachable by URL. Skip files already ignored by git, and skip this
+entirely when `evidence.in_pr` is off (evidence then stays local and the PR only
+summarizes it). Record each published file's repo-relative path so the PR step can build
+its raw URL. (`content` and `url` artifacts need no publishing — they embed directly.)
+
 Safety (a data-loss guard, ported from upstream in prose):
 
 - `git fetch <remote> <branch>` to learn the current remote tip.
@@ -408,8 +431,33 @@ installed and authenticated. Otherwise:
 - **Title:** conventional-commit format (`type(scope): description`); use `feat`/`fix`
   for user-facing changes so release tooling picks them up.
 - **Body:** `## Intent` (the resolved intent), `## What Changed` (a concise summary),
-  `## Testing` (the evidence/summary from the test step, with artifact links), `## Checks`
-  (which steps ran and any fixes the pipeline made).
+  `## Testing` (see below — the evidence, actually embedded), `## Checks` (which steps ran
+  and any fixes the pipeline made). Assemble the body in a file and pass it with
+  `gh pr create --body-file` (or `glab`'s equivalent) so multi-line markdown and embeds
+  survive intact.
+
+**`## Testing` — post the evidence, don't just link it.** Open with the test step's
+testing summary, then render every artifact so a reviewer sees it in the PR itself:
+
+- **`content`** (text) → embed inline in a collapsible `<details>` block whose summary is
+  the caption and whose body is the captured output inside a fenced code block. (Use a
+  real `<details><summary>caption</summary>` … `</details>` with the output fenced inside
+  it, so long transcripts stay collapsed by default.)
+- **`path`** (a published file):
+  - **Image** (`.png/.jpg/.gif/.webp`) → embed so it renders inline, using an absolute raw
+    URL for the pushed branch:
+    - GitHub: `![<caption>](https://github.com/<owner>/<repo>/blob/<branch>/<relpath>?raw=true)`
+    - GitLab: `![<caption>](https://gitlab.com/<owner>/<repo>/-/raw/<branch>/<relpath>)`
+  - **Video / other binary** → a link to that same raw/blob URL (GitHub also renders
+    committed `.mp4` when referenced by its blob URL). Derive `<owner>/<repo>` from the
+    remote and `<branch>` from the pushed branch.
+  - If `evidence.in_pr` was off (nothing published), list the artifact as a local path and
+    note it isn't embedded.
+- **`url`** → embed with `![<caption>](<url>)` if it's an image, else a plain markdown link.
+
+If a UI-facing change has no visual artifact, say so explicitly here (carried from the test
+step's warning). Keep the whole body under the provider's size limit; if evidence is huge,
+prefer links over inline embeds.
 
 **Close the issue this branch implements.** Determine the issue number, if any, from — in
 order — an explicit mention in the intent/task ("implement #123", "fixes issue 123"), the
@@ -457,9 +505,19 @@ remote: origin       # real push target (default: origin)
 target_branch: main  # default: the repo's detected default branch
 ignore_patterns: []  # paths excluded from review and document
 review_effort: high  # effort passed to /code-review
+evidence:
+  in_pr: true                    # embed testing evidence in the PR (default: true).
+                                 # true = text embeds inline, visual artifacts are
+                                 # committed to evidence.dir on the branch and shown via
+                                 # raw URL. false = evidence stays local; PR only summarizes.
+  dir: .finish-branch/evidence   # in-repo dir for published visual artifacts
 ```
 
 If the file is absent, use the defaults above. There is no global config.
+
+Note the tradeoff of `evidence.in_pr: true`: visual artifacts are committed to the branch
+(so they render in the PR) and therefore merge into history. Set it to `false`, or point
+`evidence.dir` at a path you later prune, if you don't want binaries in the repo.
 
 ## If a built-in skill is missing
 

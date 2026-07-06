@@ -20,6 +20,9 @@ minus the machinery:
 - **A subagent per step.** Review, test, document, lint, push, and PR each run in their
   own dedicated subagent — the same isolation the standalone tool gets from separate
   agent processes — so the checks stay deep instead of surface-level.
+- **Evidence in the PR.** The test step's evidence is posted *in* the pull request — text
+  (CLI transcripts, logs) inline, screenshots/GIFs/video rendered via committed artifacts —
+  not just referenced by a local path.
 
 ## Install
 
